@@ -6,15 +6,12 @@
 //    - notification badges for application tiles
 //    - the current Continuity/Handoff application suggestion
 //
-//  macOS does not expose either state through a public cross-application API.
-//  The Dock does expose both in its Accessibility tree, though: application
-//  items carry AXStatusLabel/AXURL and the Continuity item uses the private
-//  AXHandoffDockItem subrole. All remote AX calls stay on one serialized
-//  worker so an unresponsive Dock cannot block Docky's main actor.
+//  Badges come from Launch Services, so they survive system Dock restarts.
+//  Continuity uses the Dock's private AXHandoffDockItem subrole. Both reads
+//  stay on one serialized worker so remote services cannot block MainActor.
 //
 
 import AppKit
-import ApplicationServices
 import Combine
 import CoreFoundation
 
@@ -175,8 +172,12 @@ nonisolated private final class AXSystemDockWorker: @unchecked Sendable {
     private func readSnapshot(
         dockProcessIdentifier: pid_t
     ) -> AXSystemDockSnapshot {
+        let badges = readBadges()
         guard dockProcessIdentifier > 0 else {
-            return .empty
+            return AXSystemDockSnapshot(
+                badgesByBundleID: badges, handoffSuggestion: nil,
+                foundHandoffItem: false, handoffScanErrorCode: nil
+            )
         }
         configureMessagingTimeoutIfNeeded()
 
@@ -184,15 +185,6 @@ nonisolated private final class AXSystemDockWorker: @unchecked Sendable {
             dockProcessIdentifier
         )
         _ = AXUIElementSetMessagingTimeout(dock, 1.0)
-
-        var badges: [String: String] = [:]
-        for item in dockItems(in: dock) {
-            guard let badge = trimmedBadge(from: item),
-                  let bundleID = bundleIdentifier(forDockItem: item) else {
-                continue
-            }
-            badges[bundleID] = badge
-        }
 
         let handoffSearch = firstDescendant(
             in: dock,
@@ -208,6 +200,23 @@ nonisolated private final class AXSystemDockWorker: @unchecked Sendable {
             foundHandoffItem: handoffItem != nil,
             handoffScanErrorCode: handoffSearch.errorCode
         )
+    }
+
+    /// The system Dock's AX badge can be empty after Docky hides/restarts
+    /// it. Launch Services retains the status label independently (#97).
+    private func readBadges() -> [String: String] {
+        var badges: [String: String] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bundleID = app.bundleIdentifier,
+                  let asn = _LSASNCreateWithPid(nil, app.processIdentifier)?.takeRetainedValue(),
+                  let info = _LSCopyApplicationInformationItem(
+                    kLSDefaultSessionID, asn, "StatusLabel" as CFString
+                  )?.takeRetainedValue() as? [String: Any],
+                  let label = info["label"] as? String,
+                  !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            badges[bundleID] = label
+        }
+        return badges
     }
 
     private func continueHandoff(
@@ -771,21 +780,14 @@ final class DockBadgeService: ObservableObject {
             )
         }
 
-        guard isTrusted else {
-            // Invalidate any worker reply that began before trust was lost.
+        if !isTrusted {
+            // Handoff requires Accessibility; Launch Services badges do not.
             sessionGeneration &+= 1
-            if !badgesByBundleID.isEmpty {
-                badgesByBundleID = [:]
-            }
             handoffState.apply(.permissionUnavailable)
             publishHandoffState()
             recordHandoffState("permissionUnavailable")
-            return
         }
-        guard let dockProcessIdentifier =
-                dockProcessIdentifier() else {
-            return
-        }
+        let dockProcessIdentifier = isTrusted ? (dockProcessIdentifier() ?? 0) : 0
 
         let generation = sessionGeneration
         axWorker.requestRefresh(
@@ -802,7 +804,7 @@ final class DockBadgeService: ObservableObject {
                     badgesByBundleID =
                         snapshot.badgesByBundleID
                 }
-                applyHandoffSnapshot(snapshot)
+                if isTrusted { applyHandoffSnapshot(snapshot) }
             }
         }
     }

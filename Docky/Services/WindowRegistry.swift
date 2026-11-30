@@ -10,6 +10,7 @@
 import AppKit
 import Combine
 import ScreenCaptureKit
+import os
 
 private let minimumTrackedWindowSize = CGSize(width: 100, height: 100)
 
@@ -63,6 +64,7 @@ nonisolated struct AppWindow: Identifiable, Hashable, Sendable {
 @MainActor
 final class WindowRegistry: ObservableObject {
     static let shared = WindowRegistry()
+    private static let logger = Logger(subsystem: "gt.quintero.Docky", category: "WindowRegistry")
 
     @Published private(set) var windows: [AppWindow] = []
     let previewInvalidations = PassthroughSubject<String, Never>()
@@ -396,7 +398,7 @@ final class WindowRegistry: ObservableObject {
             }
         case .unhideAndActivate:
             application.unhide()
-            _ = application.activate()
+            _ = application.activateTransferringFrontmost()
         }
     }
 

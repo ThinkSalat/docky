@@ -1572,7 +1572,7 @@ final class FolderRenderAccessSourceContractTests: XCTestCase {
         )
         XCTAssertTrue(
             container.contains(
-                "for tile in mainDisplayTiles"
+                "Self.layoutComponents(for: mainDisplayTiles)"
             )
         )
 

@@ -22,16 +22,6 @@ enum AppFolderTileLayout {
     case leftRight, rightLeft, topBottom, bottomTop, quarters
 }
 
-struct RunningApp: Hashable, Identifiable {
-    let bundleIdentifier: String
-    let localizedName: String
-    let processIdentifier: pid_t
-    let bundleURL: URL?
-    let launchDate: Date?
-    let isHidden: Bool
-
-    var id: String { bundleIdentifier }
-}
 
 final class WorkspaceService: ObservableObject {
     static let shared = WorkspaceService()
@@ -46,6 +36,10 @@ final class WorkspaceService: ObservableObject {
     /// activation (foreground), or `nil` when nothing is frontmost
     /// (rare, typically transient during space switches).
     @Published private(set) var frontmostBundleIdentifier: String?
+
+    private let runningAppsWorker = RunningApplicationSnapshotWorker()
+    private var runningAppsRefreshTask: Task<Void, Never>?
+    private var runningAppsRefreshRequested = false
 
     private var runningByBundleID: [String: RunningApp] = [:]
 
@@ -252,7 +246,7 @@ final class WorkspaceService: ObservableObject {
             decision: "activateRunning"
         )
         runningApp.unhide()
-        let activated = runningApp.activate(options: [.activateAllWindows])
+        let activated = runningApp.activateTransferringFrontmost(options: [.activateAllWindows])
         diagnostics.record(.actions, "activateOrOpenDecision", fields: [
             "appToken": diagnostics.token(bundleIdentifier),
             "decision": "activateRunning",
@@ -466,7 +460,7 @@ final class WorkspaceService: ObservableObject {
         }
 
         runningApp.unhide()
-        _ = runningApp.activate()
+        runningApp.activateTransferringFrontmost()
     }
 
     @discardableResult
@@ -805,7 +799,7 @@ final class WorkspaceService: ObservableObject {
         }
 
         runningApp.unhide()
-        _ = runningApp.activate()
+        runningApp.activateTransferringFrontmost()
         // The Dock targets App Exposé at whatever app is frontmost when the
         // call arrives. The small delay lets activation land first so Exposé
         // surfaces the correct app's windows.
@@ -935,35 +929,25 @@ final class WorkspaceService: ObservableObject {
     }
 
     func refresh() {
-        // Docky is invisible to itself: filtering at this source removes
-        // it from every downstream surface (dock tiles, settings pickers,
-        // grouped running apps in folders, etc.) without needing per-site
-        // exclusions. Matched by bundle ID so debug launches from Xcode
-        // are filtered too.
-        let dockyBundleID = Bundle.main.bundleIdentifier
-        let regular = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.bundleIdentifier != dockyBundleID
-        }
-        var newMap: [String: RunningApp] = [:]
-        for app in regular {
-            guard let bundleID = app.bundleIdentifier else { continue }
-            newMap[bundleID] = RunningApp(
-                bundleIdentifier: bundleID,
-                localizedName: app.localizedName ?? bundleID,
-                processIdentifier: app.processIdentifier,
-                bundleURL: app.bundleURL,
-                launchDate: app.launchDate,
-                isHidden: app.isHidden
-            )
-        }
-
-        let ordered = newMap.values.sorted(by: Self.byLaunchDate)
-
-        runningByBundleID = newMap
-        if runningApps != ordered {
-            runningApps = ordered
-        }
         refreshWindowDerivedState()
+        runningAppsRefreshRequested = true
+        guard runningAppsRefreshTask == nil else { return }
+        let dockyBundleID = Bundle.main.bundleIdentifier
+        runningAppsRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                runningAppsRefreshRequested = false
+                let newMap = await runningAppsWorker.snapshot(excluding: dockyBundleID)
+                guard !Task.isCancelled else { break }
+                let ordered = newMap.values.sorted(by: Self.byLaunchDate)
+                runningByBundleID = newMap
+                if runningApps != ordered {
+                    runningApps = ordered
+                }
+                refreshWindowDerivedState()
+            } while runningAppsRefreshRequested
+            runningAppsRefreshTask = nil
+        }
     }
 
     /// Oldest → newest. Apps without a launchDate (rare; system apps launched

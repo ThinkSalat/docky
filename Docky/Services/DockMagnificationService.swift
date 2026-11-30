@@ -8,6 +8,7 @@
 //  the magnification factor ever pop.
 //
 
+import AppKit
 import Combine
 import CoreGraphics
 import Foundation
@@ -27,6 +28,11 @@ final class DockMagnificationService {
     /// nil when the pointer is outside the magnification region.
     private(set) var pointerLocation: CGPoint? = nil
 
+    /// Whether `pointerLocation` is set. Observed separately so views that
+    /// only care about the pointer being present are not invalidated by
+    /// every pointer move.
+    private(set) var isTrackingPointer = false
+
     /// Maps the cosine half-bell so that t=0 → 1 and t=1 → 0.
     /// Apple Dock's curve has been studied this way; not a perfect match
     /// but visually very close.
@@ -37,7 +43,37 @@ final class DockMagnificationService {
     @ObservationIgnored private var rampStart: CFTimeInterval = 0
     @ObservationIgnored private var rampTimer: Timer?
 
-    private init() {}
+    /// Newest pointer position that has not been published yet. Mouse
+    /// events can arrive several times per display frame; publishing each
+    /// one re-renders the dock for positions that never reach the screen.
+    @ObservationIgnored private var pendingLocation: CGPoint?
+    @ObservationIgnored private var lastPublishTime: CFTimeInterval = 0
+    @ObservationIgnored private var publishTimer: Timer?
+    @ObservationIgnored private var frameInterval = DockMagnificationService.fastestFrameInterval()
+    @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    /// Called after the pointer location or ramp strength changes, so
+    /// `TileMagnificationState` can resolve tile sizes without any view
+    /// having to observe the pointer.
+    @ObservationIgnored var onUpdate: (() -> Void)?
+
+    private init() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.frameInterval = Self.fastestFrameInterval()
+            }
+        }
+    }
+
+    /// Frame duration of the fastest attached display, so publishing is
+    /// never slower than any screen the dock can be on.
+    private static func fastestFrameInterval() -> CFTimeInterval {
+        let framesPerSecond = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
+        return 1.0 / CFTimeInterval(max(framesPerSecond, 60))
+    }
 
     /// Pointer has entered the dock hit region and we now have a live axis
     /// coordinate to track. Called from `.onContinuousHover` with
@@ -46,15 +82,64 @@ final class DockMagnificationService {
         // Sub-pixel pointer jitter would publish identical-looking values
         // and re-render the dock for nothing. Round-trip suppression keeps
         // mouseMoved spam from spiking CPU.
-        if let current = pointerLocation,
+        if let current = pendingLocation ?? pointerLocation,
            abs(current.x - location.x) < 0.25,
            abs(current.y - location.y) < 0.25 {
             // Skip publishing, but still nudge the ramp in case strength
             // was driving back toward zero.
         } else {
-            pointerLocation = location
+            publishCoalesced(location)
         }
         beginRamp(to: 1)
+    }
+
+    /// Publishes at most one position per display frame. A position that
+    /// arrives after a full frame of quiet is published immediately; during
+    /// a burst the newest one is held and published when the frame is up,
+    /// so the last position of a move is never dropped.
+    private func publishCoalesced(_ location: CGPoint) {
+        let sinceLastPublish = CACurrentMediaTime() - lastPublishTime
+        if publishTimer == nil, sinceLastPublish >= frameInterval {
+            publish(location)
+            return
+        }
+
+        pendingLocation = location
+        guard publishTimer == nil else { return }
+        let timer = Timer(timeInterval: max(0, frameInterval - sinceLastPublish), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.publishPending()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        publishTimer = timer
+    }
+
+    private func publishPending() {
+        publishTimer = nil
+        guard let pending = pendingLocation else { return }
+        pendingLocation = nil
+        // Timers fire a little late. Counting the frame from when it was
+        // due, not from when the timer ran, keeps a long move publishing
+        // at the display rate instead of drifting below it.
+        let now = CACurrentMediaTime()
+        let due = lastPublishTime + frameInterval
+        publish(pending, at: now - due < frameInterval ? due : now)
+    }
+
+    private func publish(_ location: CGPoint, at time: CFTimeInterval = CACurrentMediaTime()) {
+        lastPublishTime = time
+        pointerLocation = location
+        if !isTrackingPointer {
+            isTrackingPointer = true
+        }
+        onUpdate?()
+    }
+
+    private func discardPending() {
+        publishTimer?.invalidate()
+        publishTimer = nil
+        pendingLocation = nil
     }
 
     /// Pointer has left the dock hit region. We keep the last known
@@ -93,48 +178,23 @@ final class DockMagnificationService {
         let next = rampSource + (rampTarget - rampSource) * CGFloat(eased)
         if abs(next - strength) > 0.0001 {
             strength = next
+            onUpdate?()
         }
         guard t >= 1 else { return }
         if abs(strength - rampTarget) > 0.0001 {
             strength = rampTarget
         }
         if rampTarget == 0 {
+            // A held position must not be published after the pointer has
+            // left, or tracking would restart with nothing driving it.
+            discardPending()
             pointerLocation = nil
+            if isTrackingPointer {
+                isTrackingPointer = false
+            }
         }
         rampTimer?.invalidate()
         rampTimer = nil
-    }
-}
-
-/// Stateless 1D magnification math. Lives outside the service so callers can
-/// plug in their own base/max/radius for a given layout pass without
-/// threading those through publishers.
-struct DockMagnificationModel {
-    /// Resting tile extent along the dock axis.
-    var baseSize: CGFloat
-    /// Peak tile extent at the cursor.
-    var maxSize: CGFloat
-    /// Radius (along the dock axis) over which the falloff is non-zero.
-    /// Typically ~2.5 × baseSize.
-    var influenceRadius: CGFloat
-    /// Global 0…1 ramp from `DockMagnificationService`.
-    var strength: CGFloat
-    /// Cursor position along the dock axis, in the same coordinate space as
-    /// `restAxisCenter`. Nil disables magnification.
-    var cursorAxisLocation: CGFloat?
-
-    /// Magnified along-axis extent for a tile whose rest center is at
-    /// `restAxisCenter`. Falls back to `restSize` when magnification is off.
-    func magnifiedExtent(restSize: CGFloat, restAxisCenter: CGFloat) -> CGFloat {
-        guard strength > 0,
-              maxSize > restSize,
-              let cursor = cursorAxisLocation,
-              influenceRadius > 0 else {
-            return restSize
-        }
-        let distance = abs(cursor - restAxisCenter)
-        let t = min(1, distance / influenceRadius)
-        let falloff = 0.5 * (1 + cos(.pi * t)) * strength
-        return restSize + (maxSize - restSize) * falloff
+        onUpdate?()
     }
 }

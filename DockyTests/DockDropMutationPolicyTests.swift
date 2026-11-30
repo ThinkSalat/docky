@@ -8,6 +8,30 @@ final class DockDropMutationPolicyTests: XCTestCase {
         let payload: String
     }
 
+    func testSingleUnpinnedDragKeepsInsertionInsteadOfCreatingFolder() {
+        XCTAssertFalse(DockAppFolderHoverPolicy.allowsCreatingFolder(
+            sourceIsPersisted: false, hasCollectedAdditionalApps: false
+        ))
+        // The same drag still has a persistence-capable pin destination.
+        XCTAssertEqual(DockDropAxisRegionPolicy.destination(
+            for: .unpinnedApp, over: .pinned(insertionIndex: 1),
+            canDropIntoPinned: true, canDropIntoTrailing: false,
+            authoritativePinnedCount: 3, authoritativeTrailingCount: 1
+        ), .pinned(index: 1))
+    }
+
+    func testPersistedDragCanStillCreateFolder() {
+        XCTAssertTrue(DockAppFolderHoverPolicy.allowsCreatingFolder(
+            sourceIsPersisted: true, hasCollectedAdditionalApps: false
+        ))
+    }
+
+    func testExplicitMultiAppPickupCanGroupUnpinnedApps() {
+        XCTAssertTrue(DockAppFolderHoverPolicy.allowsCreatingFolder(
+            sourceIsPersisted: false, hasCollectedAdditionalApps: true
+        ))
+    }
+
     func testAppFolderHoverDefaultsToTwoHundredMilliseconds() {
         XCTAssertEqual(
             DockAppFolderHoverPolicy.defaultDelay,

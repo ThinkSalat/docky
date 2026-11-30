@@ -676,11 +676,16 @@ private typealias SLPSPostEventRecordToType = @convention(c) (
     UnsafeMutablePointer<UInt8>
 ) -> CGError
 
+private typealias SLSWindowIsOrderedInType = @convention(c) (
+    CGSConnectionID,
+    CGWindowID,
+    UnsafeMutablePointer<Bool>
+) -> CGError
+
 nonisolated(unsafe) private var skyLightHandle: UnsafeMutableRawPointer?
-nonisolated(unsafe) private var setFrontProcessPtr:
-    SLPSSetFrontProcessWithOptionsType?
-nonisolated(unsafe) private var postEventRecordPtr:
-    SLPSPostEventRecordToType?
+nonisolated(unsafe) private var setFrontProcessPtr: SLPSSetFrontProcessWithOptionsType?
+nonisolated(unsafe) private var postEventRecordPtr: SLPSPostEventRecordToType?
+nonisolated(unsafe) private var windowIsOrderedInPtr: SLSWindowIsOrderedInType?
 
 // Single-threaded-by-convention: window focus paths run on the serialized AX
 // worker, so the lazy load does not need a lock.
@@ -697,6 +702,20 @@ nonisolated private func loadSkyLightFunctions() {
     if let symbol = dlsym(handle, "SLPSPostEventRecordTo") {
         postEventRecordPtr = unsafeBitCast(symbol, to: SLPSPostEventRecordToType.self)
     }
+    if let symbol = dlsym(handle, "SLSWindowIsOrderedIn") {
+        windowIsOrderedInPtr = unsafeBitCast(symbol, to: SLSWindowIsOrderedInType.self)
+    }
+}
+
+// Whether the window server has the window mapped on some Space — the only
+// signal that separates a live off-Space window from the stale entries
+// CGWindowListCopyWindowInfo keeps serving after a window closes.
+func SLSWindowIsOrderedIn(_ connection: CGSConnectionID, _ windowID: CGWindowID) -> Bool {
+    loadSkyLightFunctions()
+    guard let fn = windowIsOrderedInPtr else { return false }
+    var orderedIn = false
+    guard fn(connection, windowID, &orderedIn) == .success else { return false }
+    return orderedIn
 }
 
 @discardableResult

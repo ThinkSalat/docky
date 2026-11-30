@@ -26,8 +26,12 @@ struct MainWindowView: View {
 
         let chromeSurfaces = resolvedChromeSurfaces
         let dockEdge = dockEdgeAlignment
+        let isVertical = preferences.windowPosition
+            .resolved(systemOrientation: dockSettings.orientation)
+            .isVertical
 
-        ZStack(alignment: dockEdge) {
+        TileContainerView()
+        .background(alignment: dockEdge) {
             chromeSurfaceBackgrounds(chromeSurfaces)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: dockEdge)
                 .offset(
@@ -35,11 +39,11 @@ struct MainWindowView: View {
                         ? 0
                         : chromeGroupCenterOffset(
                             for: chromeSurfaces
-                        ),
+                        ) + chromeMetrics.alongAxisOffset,
                     y: resolvedPosition.isVertical
                         ? chromeGroupCenterOffset(
                             for: chromeSurfaces
-                        )
+                        ) + chromeMetrics.alongAxisOffset
                         : 0
                 )
                 .allowsHitTesting(true)
@@ -53,8 +57,9 @@ struct MainWindowView: View {
                     value: chromeSurfaces
                 )
 
-            TileContainerView()
         }
+        .padding(isVertical ? .top : .leading, layoutService.alongAxisLeadingInset)
+        .padding(isVertical ? .bottom : .trailing, layoutService.alongAxisTrailingInset)
         .compositingGroup()
     }
 
@@ -63,7 +68,7 @@ struct MainWindowView: View {
             isEnabled: preferences.tileHoverEffectsEnabled,
             configuredEnabled: dockSettings.effectiveMagnification
         )
-            && magnification.pointerLocation != nil
+            && magnification.isTrackingPointer
     }
 
     private var dockEdgeAlignment: Alignment {
@@ -667,15 +672,22 @@ final class ClickThroughHostingView: NSHostingView<MainWindowView> {
                 )
             case .document(let urls):
                 guard let targetTileID,
-                      let bundleIdentifier = TileStore.shared.tiles
-                        .first(where: { $0.id == targetTileID })
-                        .flatMap({ tile -> String? in
-                            if case .app(let app) = tile.content { return app.bundleIdentifier }
-                            return nil
-                        }) else {
+                      let targetTile = TileStore.shared.tiles.first(where: { $0.id == targetTileID }) else {
                     return false
                 }
-                WorkspaceService.shared.open(fileURLs: urls, withApplicationBundleIdentifier: bundleIdentifier)
+                if case .trash = targetTile.content {
+                    // Returning false when nothing was trashed keeps the
+                    // system's slide-back animation as the failure cue.
+                    var trashedAny = false
+                    for url in urls where (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil {
+                        trashedAny = true
+                    }
+                    return trashedAny
+                }
+                guard case .app(let app) = targetTile.content, !app.bundleIdentifier.isEmpty else {
+                    return false
+                }
+                WorkspaceService.shared.open(fileURLs: urls, withApplicationBundleIdentifier: app.bundleIdentifier)
                 return true
             }
         }

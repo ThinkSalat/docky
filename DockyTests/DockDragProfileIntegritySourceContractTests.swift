@@ -4,6 +4,25 @@ import XCTest
 final class DockDragProfileIntegritySourceContractTests:
     XCTestCase
 {
+    func testCanvasContinuesDragWhenSourceMovesBetweenSections() throws {
+        let source = try sourceFile("Docky/Views/Tiles/TileContainerView.swift")
+        let canvas = try sourceSection(
+            in: source,
+            startingWith: "    private func tileCanvas(",
+            endingWith: "    @ViewBuilder\n    private func contentStack("
+        )
+        XCTAssertTrue(canvas.contains(".simultaneousGesture(activeReorderContinuationGesture)"))
+        let continuation = try sourceSection(
+            in: source,
+            startingWith: "    private var activeReorderContinuationGesture:",
+            endingWith: "    private func updateDrag("
+        )
+        XCTAssertTrue(continuation.contains("let tile = draggedSourceTile"))
+        XCTAssertTrue(continuation.contains("draggedTileID == tile.id"))
+        XCTAssertTrue(continuation.contains("updateDrag(for: tile, value: value)"))
+        XCTAssertTrue(continuation.contains("endDrag(for: tile, value: value)"))
+    }
+
     func testExternalDropCarriesSessionCredentialsIntoCASMutations()
         throws
     {

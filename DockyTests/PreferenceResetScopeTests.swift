@@ -696,7 +696,7 @@ final class PreferenceResetScopeTests: XCTestCase {
             "Docky/Views/Tiles/TileContainerView.swift"
         )
         let magnificationActiveBody = try declarationBody(
-            containing: "private var magnificationActive: Bool",
+            containing: "private func magnificationContext(centersContent:",
             in: containerSource
         )
         XCTAssertTrue(
@@ -2631,6 +2631,9 @@ private enum ResetInventory {
     ]
 
     static let behavior: Set<String> = [
+        "appFolderIconSize",
+        "dimsIdleAppIcons",
+        "showsAppFolderLabels",
         "appFolderCreationHoverDelay",
         "appTileFrontmostClickBehavior",
         "autohideAnimationDuration",
@@ -2665,6 +2668,8 @@ private enum ResetInventory {
     ]
 
     static let fullOnly: Set<String> = [
+        "widgetTextScale",
+        "allowsWidgetLinkInstalls",
         "appIconOverrides",
         "enablesLaunchpadOverlay",
         "enablesStartMenuOverlay",

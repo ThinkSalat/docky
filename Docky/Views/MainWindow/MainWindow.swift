@@ -16,6 +16,10 @@ final class MainWindowContainerView: NSView {
     private var bottomConstraint: NSLayoutConstraint!
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
+    private var pointerDisplayLink: CADisplayLink?
+    private var lastPolledPointerLocation: NSPoint?
+    private var lastPointerMoveTime: CFTimeInterval = 0
+    private static let pointerRestDuration: CFTimeInterval = 0.5
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -29,6 +33,10 @@ final class MainWindowContainerView: NSView {
 
     private func setup() {
         contentView.translatesAutoresizingMaskIntoConstraints = false
+        // The window frame is set explicitly by `MainWindow`. Without this,
+        // a chrome grown by magnification raises the hosting view's minimum
+        // size and Auto Layout stretches the window to fit it.
+        contentView.sizingOptions = []
         addSubview(contentView)
 
         topConstraint = contentView.topAnchor.constraint(equalTo: topAnchor)
@@ -125,6 +133,7 @@ final class MainWindowContainerView: NSView {
         forwardMagnificationPointer(
             locationInWindow: event.locationInWindow
         )
+        startPointerPolling()
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -132,12 +141,66 @@ final class MainWindowContainerView: NSView {
         forwardMagnificationPointer(
             locationInWindow: event.locationInWindow
         )
+        startPointerPolling()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        stopPointerPolling()
         (window as? MainWindow)?.pointerDidExitWindow()
         DockMagnificationService.shared.clearPointer()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopPointerPolling()
+        }
+    }
+
+    /// An inactive app gets far fewer mouse-moved events, with gaps of up to
+    /// 200 ms, and the dock panel never activates Docky. So magnification also
+    /// reads the pointer once per display frame. The poll stops while the
+    /// pointer rests, and the next mouse-moved event starts it again.
+    private func startPointerPolling() {
+        guard pointerDisplayLink == nil,
+              TileHoverEffectsRuntimePolicy.allowsMagnification(
+                isEnabled: DockyPreferences.shared.tileHoverEffectsEnabled,
+                configuredEnabled: DockSettingsService.shared.effectiveMagnification
+              ) else { return }
+        let link = displayLink(target: self, selector: #selector(pollPointer(_:)))
+        // Not `.common`: the dock must hold still while a context menu tracks.
+        link.add(to: .main, forMode: .default)
+        pointerDisplayLink = link
+        lastPolledPointerLocation = nil
+    }
+
+    private func stopPointerPolling() {
+        pointerDisplayLink?.invalidate()
+        pointerDisplayLink = nil
+    }
+
+    @objc private func pollPointer(_ link: CADisplayLink) {
+        guard let window else {
+            stopPointerPolling()
+            return
+        }
+        let mouseLocation = NSEvent.mouseLocation
+        if mouseLocation != lastPolledPointerLocation {
+            lastPolledPointerLocation = mouseLocation
+            lastPointerMoveTime = link.timestamp
+        } else if link.timestamp - lastPointerMoveTime > Self.pointerRestDuration {
+            stopPointerPolling()
+            return
+        }
+        let pointInWindow = window.convertPoint(fromScreen: mouseLocation)
+        // An inactive app can get the exit event late.
+        guard isMousePoint(convert(pointInWindow, from: nil), in: bounds) else {
+            stopPointerPolling()
+            DockMagnificationService.shared.clearPointer()
+            return
+        }
+        forwardMagnificationPointer(locationInWindow: pointInWindow)
     }
 
     /// Pushes the live pointer position into the magnification service in
@@ -229,7 +292,7 @@ final class MainWindow: NSPanel {
     override var level: NSWindow.Level { get { .mainMenu } set {} }
 
     private let backgroundBlurRadius = 10
-    private let hiddenRevealThickness: CGFloat = 2
+    private let revealTriggerThickness: CGFloat = 2
     private let tileMutationAnimationDuration: TimeInterval = 0.18
     private let dockSettings = DockSettingsService.shared
     private let preferences = DockyPreferences.shared
@@ -246,6 +309,7 @@ final class MainWindow: NSPanel {
     private var localPointerMonitor: Any?
     private var globalDragRevealMonitor: Any?
     private var localDragRevealMonitor: Any?
+    private var revealTriggerZone: CGRect = .zero
     private var isPointerInsideWindow = false
     private var pointerRevealAuthorized = false
     private var isDragActiveForVisibility = false
@@ -292,11 +356,48 @@ final class MainWindow: NSPanel {
         visibilityDecision.contentOverlapHidingActive
     }
 
+    /// Window room added past the dock's resting frame along its axis, in
+    /// top-left terms (leading is the top edge on a vertical dock and the
+    /// left edge on a horizontal one).
+    private var restFrameInsets: (leading: CGFloat, trailing: CGFloat, isVertical: Bool) = (0, 0, false)
+
+    /// The window frame without the along-axis magnification room, i.e.
+    /// where the dock itself sits.
+    private var restFrame: CGRect {
+        var f = frame
+        let insets = restFrameInsets
+        if insets.isVertical {
+            f.origin.y += insets.trailing
+            f.size.height = max(0, f.height - insets.leading - insets.trailing)
+        } else {
+            f.origin.x += insets.leading
+            f.size.width = max(0, f.width - insets.leading - insets.trailing)
+        }
+        return f
+    }
+
     /// The frame Docky claims for content reservation, or nil when Docky is
     /// hidden / off-screen / not currently rendering. Used by services that
-    /// keep other apps' windows out of Docky's way.
+    /// keep other apps' windows out of Docky's way. Only the chrome's depth
+    /// counts, so the magnification headroom does not push windows away.
     var currentReservationFrame: CGRect? {
-        visibilityState == .visible ? frame : nil
+        guard visibilityState == .visible else { return nil }
+        let frame = restFrame
+        guard let chrome = chromeScreenFrame() else { return frame }
+        // A window edge must not land on the chrome's border.
+        let gap: CGFloat = 4
+        switch DockyPreferences.shared.windowPosition.resolved(systemOrientation: DockSettingsService.shared.orientation) {
+        case .bottom:
+            return CGRect(x: frame.minX, y: chrome.minY, width: frame.width, height: chrome.height.rounded(.up) + gap)
+        case .top:
+            let depth = chrome.height.rounded(.up) + gap
+            return CGRect(x: frame.minX, y: chrome.maxY - depth, width: frame.width, height: depth)
+        case .left:
+            return CGRect(x: chrome.minX, y: frame.minY, width: chrome.width.rounded(.up) + gap, height: frame.height)
+        case .right:
+            let depth = chrome.width.rounded(.up) + gap
+            return CGRect(x: chrome.maxX - depth, y: frame.minY, width: depth, height: frame.height)
+        }
     }
 
     /// Screen-coordinate rect of the visible chrome (the dock pill itself,
@@ -311,7 +412,7 @@ final class MainWindow: NSPanel {
         guard chromeSize.width > 0, chromeSize.height > 0 else { return nil }
         let position = DockyPreferences.shared.windowPosition
             .resolved(systemOrientation: DockSettingsService.shared.orientation)
-        let f = frame
+        let f = restFrame
         let width = min(chromeSize.width, f.width)
         let height = min(chromeSize.height, f.height)
         let primaryCenterOffset =
@@ -398,7 +499,6 @@ final class MainWindow: NSPanel {
         observeWindowPlacementInputs()
         observeVisibilityInputs()
         updatePointerScreenMonitoring()
-        updateDragRevealMonitoring()
         let initialOverlap = computeContentOverlapStateOnTargetScreen()
         isFullscreenActiveOnTargetScreen = initialOverlap.isFullscreen
         isMaximizedActiveOnTargetScreen = initialOverlap.isMaximized
@@ -410,6 +510,7 @@ final class MainWindow: NSPanel {
             previousEffectiveAutohide: preferences.autohidesWindow
         )
         visibilityState = visibilityDecision.visibility
+        updateRevealMonitoring()
     }
 
     deinit {
@@ -684,7 +785,18 @@ final class MainWindow: NSPanel {
         }
     }
 
-    private func updateDragRevealMonitoring() {
+    /// A hidden panel sits off-screen, where its tracking area can't fire, so
+    /// the reveal runs off monitored pointer movement instead. When autohide
+    /// is inactive the panel is always visible and `syncPointerPresence`
+    /// early-returns, so a global `.mouseMoved` monitor would wake Docky on
+    /// every system-wide pointer move for nothing — only keep it installed
+    /// while autohide can actually hide us. Re-synced from
+    /// `applyEffectiveVisibility` whenever that condition changes.
+    private func updateRevealMonitoring() {
+        let shouldMonitor = effectivelyAutohides
+        let isMonitoring = globalDragRevealMonitor != nil || localDragRevealMonitor != nil
+        guard shouldMonitor != isMonitoring else { return }
+
         if let globalDragRevealMonitor {
             NSEvent.removeMonitor(globalDragRevealMonitor)
             self.globalDragRevealMonitor = nil
@@ -694,11 +806,15 @@ final class MainWindow: NSPanel {
             self.localDragRevealMonitor = nil
         }
 
-        let dragEvents: NSEvent.EventTypeMask = [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        globalDragRevealMonitor = NSEvent.addGlobalMonitorForEvents(matching: dragEvents) { [weak self] _ in
+        guard shouldMonitor else { return }
+
+        let revealEvents: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+        ]
+        globalDragRevealMonitor = NSEvent.addGlobalMonitorForEvents(matching: revealEvents) { [weak self] _ in
             self?.syncPointerPresenceForDragSession()
         }
-        localDragRevealMonitor = NSEvent.addLocalMonitorForEvents(matching: dragEvents) { [weak self] event in
+        localDragRevealMonitor = NSEvent.addLocalMonitorForEvents(matching: revealEvents) { [weak self] event in
             self?.syncPointerPresenceForDragSession()
             return event
         }
@@ -909,6 +1025,7 @@ final class MainWindow: NSPanel {
 
     private func applyEffectiveVisibility(animated: Bool) {
         hideWorkItem?.cancel()
+        updateRevealMonitoring()
         hideWorkItem = nil
         let decision = visibilityDecision
         DiagnosticsTrace.shared.record(.visibility, "effectiveVisibilityApplied", fields: [
@@ -979,10 +1096,7 @@ final class MainWindow: NSPanel {
     }
 
     private func setVisibility(_ state: DockVisibility, animated: Bool) {
-        guard visibilityState != state else {
-            applyCurrentFrame(animated: false)
-            return
-        }
+        guard visibilityState != state else { return }
 
         let previousState = visibilityState
         let previousFrame = frame
@@ -1219,7 +1333,41 @@ final class MainWindow: NSPanel {
                 "duration": duration ?? -1,
             ])
         }
-        applyFrame(targetFrame, animated: animated, duration: duration)
+        let restFrame = CGRect(origin: origin, size: size)
+        revealTriggerZone = makeRevealTriggerZone(in: layoutBounds, frame: restFrame, position: position)
+
+        // The window can stop short of the screen edge along the dock's
+        // axis: a vertical window is only as long as the dock, and a
+        // horizontal one gives up `reservedStatusBarLength` once the dock
+        // overflows. Magnified icons near the ends would then be cut off by
+        // the window. Stretch the window to the whole edge and let the view
+        // pad itself back to the resting spot.
+        let extendsAlongAxis = magnificationHeadroom > 0 && !fullAxis
+        let frame: CGRect
+        if !extendsAlongAxis {
+            frame = restFrame
+        } else if position.isVertical {
+            frame = CGRect(x: restFrame.minX, y: layoutBounds.minY, width: restFrame.width, height: layoutBounds.height)
+        } else {
+            frame = CGRect(x: layoutBounds.minX, y: restFrame.minY, width: layoutBounds.width, height: restFrame.height)
+        }
+        // Top-left origin, like the SwiftUI view that applies them.
+        restFrameInsets = position.isVertical
+            ? (
+                leading: max(0, frame.maxY - restFrame.maxY),
+                trailing: max(0, restFrame.minY - frame.minY),
+                isVertical: true
+            )
+            : (
+                leading: max(0, restFrame.minX - frame.minX),
+                trailing: max(0, frame.maxX - restFrame.maxX),
+                isVertical: false
+            )
+        DockLayoutService.shared.setAlongAxisInsets(
+            leading: restFrameInsets.leading,
+            trailing: restFrameInsets.trailing
+        )
+        applyFrame(frame, animated: animated, duration: duration)
     }
 
     private func applyFrame(_ frame: CGRect, animated: Bool, duration: TimeInterval?) {
@@ -1400,23 +1548,42 @@ final class MainWindow: NSPanel {
         case .top:
             return CGPoint(
                 x: screenBounds.minX + (screenBounds.width - size.width) / 2,
-                y: hidden ? screenBounds.maxY - hiddenRevealThickness : screenBounds.maxY - size.height
+                y: hidden ? screenBounds.maxY : screenBounds.maxY - size.height
             )
         case .left:
             return CGPoint(
-                x: hidden ? screenBounds.minX - size.width + hiddenRevealThickness : screenBounds.minX,
+                x: hidden ? screenBounds.minX - size.width : screenBounds.minX,
                 y: screenBounds.minY + (screenBounds.height - size.height) / 2
             )
         case .right:
             return CGPoint(
-                x: hidden ? screenBounds.maxX - hiddenRevealThickness : screenBounds.maxX - size.width,
+                x: hidden ? screenBounds.maxX : screenBounds.maxX - size.width,
                 y: screenBounds.minY + (screenBounds.height - size.height) / 2
             )
         case .bottom:
             return CGPoint(
                 x: screenBounds.minX + (screenBounds.width - size.width) / 2,
-                y: hidden ? screenBounds.minY - size.height + hiddenRevealThickness : screenBounds.minY
+                y: hidden ? screenBounds.minY - size.height : screenBounds.minY
             )
+        }
+    }
+
+    private func makeRevealTriggerZone(
+        in screenBounds: CGRect,
+        frame: CGRect,
+        position: ResolvedDockWindowPosition
+    ) -> CGRect {
+        let thickness = revealTriggerThickness
+
+        switch position {
+        case .top:
+            return CGRect(x: frame.minX, y: screenBounds.maxY - thickness, width: frame.width, height: thickness)
+        case .bottom:
+            return CGRect(x: frame.minX, y: screenBounds.minY, width: frame.width, height: thickness)
+        case .left:
+            return CGRect(x: screenBounds.minX, y: frame.minY, width: thickness, height: frame.height)
+        case .right:
+            return CGRect(x: screenBounds.maxX - thickness, y: frame.minY, width: thickness, height: frame.height)
         }
     }
 

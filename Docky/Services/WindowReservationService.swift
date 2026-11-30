@@ -34,6 +34,13 @@ final class WindowReservationService {
     private var lastActivationSignature: String?
     private var lastScanGate: String?
     private var lastScanSummary: String?
+    /// AX-space frame we last asked each window to take, checked on the
+    /// next scan to see whether the resize landed.
+    private var pendingTargets: [WindowID: CGRect] = [:]
+    /// AX-space frame a window settled at after a resize that didn't land.
+    /// The window is left alone while it stays there, so an app that refuses
+    /// to move isn't shrunk again on every pass.
+    private var stuckFrames: [WindowID: CGRect] = [:]
     private let cooldownInterval: TimeInterval = 0.25
     private let matchTolerance: CGFloat = 1
     private let edgeTolerance: CGFloat = 2
@@ -139,6 +146,8 @@ final class WindowReservationService {
         scanTask?.cancel()
         scanTask = nil
         windowCooldowns.removeAll()
+        pendingTargets.removeAll()
+        stuckFrames.removeAll()
     }
 
     private func scan(windows: [AppWindow]) async {
@@ -176,6 +185,11 @@ final class WindowReservationService {
         var attemptedCount = 0
         var succeededCount = 0
 
+        // Drop bookkeeping for windows that no longer exist.
+        let liveIDs = Set(windows.map(\.id))
+        pendingTargets = pendingTargets.filter { liveIDs.contains($0.key) }
+        stuckFrames = stuckFrames.filter { liveIDs.contains($0.key) }
+
         for window in windows where window.processIdentifier != ownPID {
             guard !Task.isCancelled else { return }
             guard !inFlightWindowIDs.contains(window.id) else {
@@ -187,6 +201,20 @@ final class WindowReservationService {
             }
 
             guard let axFrame = window.frame else { continue }
+
+            // A window that didn't take our last resize stays untouched until
+            // its frame changes (e.g. the user maximizes it again). Without
+            // this, pushAway would work from the partial result and shrink
+            // the window by Docky's width on every pass.
+            if let stuck = stuckFrames[window.id] {
+                if rectsMatch(axFrame, stuck) { continue }
+                stuckFrames[window.id] = nil
+            }
+            if let target = pendingTargets.removeValue(forKey: window.id),
+               !rectsMatch(axFrame, target) {
+                stuckFrames[window.id] = axFrame
+                continue
+            }
             // WindowRegistry returns AX-space frames (flipped Y, origin at the
             // top-left of the primary display). Convert to NSScreen space
             // before any geometry comparison.
@@ -238,6 +266,7 @@ final class WindowReservationService {
                 windowCooldowns[window.id] = Date().addingTimeInterval(
                     cooldownInterval
                 )
+                pendingTargets[window.id] = axTarget
             }
             guard !Task.isCancelled else { return }
         }

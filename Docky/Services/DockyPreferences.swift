@@ -1905,12 +1905,30 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Whether running apps show their notification badge (the red count,
-    /// like Mail's unread total) on their dock tile. Read from the system
-    /// Dock via accessibility, see `DockBadgeService`.
+    /// like Mail's unread total) on their dock tile. See `DockBadgeService`.
     var showsAppBadges: Bool {
         didSet {
             guard showsAppBadges != oldValue else { return }
             defaults.set(showsAppBadges, forKey: Keys.showsAppBadges)
+        }
+    }
+
+    /// Whether app tiles fade to half opacity while their app is idle —
+    /// hidden (Cmd+H) or running with no windows open. Off keeps icons
+    /// fully opaque regardless of state.
+    var dimsIdleAppIcons: Bool {
+        didSet {
+            guard dimsIdleAppIcons != oldValue else { return }
+            defaults.set(dimsIdleAppIcons, forKey: Keys.dimsIdleAppIcons)
+        }
+    }
+
+    /// Whether `docky://install-widget` links may install a widget. Off by
+    /// default so a web page can't drive a native-code install unprompted.
+    var allowsWidgetLinkInstalls: Bool {
+        didSet {
+            guard allowsWidgetLinkInstalls != oldValue else { return }
+            defaults.set(allowsWidgetLinkInstalls, forKey: Keys.allowsWidgetLinkInstalls)
         }
     }
 
@@ -2593,6 +2611,14 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Shows each app's name under its icon in an opened app folder.
+    var showsAppFolderLabels: Bool {
+        didSet {
+            guard showsAppFolderLabels != oldValue else { return }
+            defaults.set(showsAppFolderLabels, forKey: Keys.showsAppFolderLabels)
+        }
+    }
+
     /// Whether Docky's Launchpad overlay is enabled.
     private(set) var enablesLaunchpadOverlay: Bool {
         didSet {
@@ -2707,6 +2733,46 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
                 Double(mutation.normalizedValue),
                 forKey: Keys.launchpadBaseIconSize
             )
+        }
+    }
+
+    /// The opened folder's cells, spacing and window size follow this size.
+    var appFolderIconSize: CGFloat {
+        didSet {
+            let clampedValue = min(
+                max(appFolderIconSize, DefaultValues.appFolderIconSizeMin),
+                DefaultValues.appFolderIconSizeMax
+            )
+            guard clampedValue != oldValue else {
+                if appFolderIconSize != clampedValue {
+                    appFolderIconSize = clampedValue
+                }
+                return
+            }
+
+            if appFolderIconSize != clampedValue {
+                appFolderIconSize = clampedValue
+                return
+            }
+
+            defaults.set(Double(clampedValue), forKey: Keys.appFolderIconSize)
+        }
+    }
+
+    /// Multiplier on the text inside built-in widgets, relative to each
+    /// widget's tuned base sizes (1 = 100%). Clamped to the bookends below.
+    var widgetTextScale: CGFloat {
+        didSet {
+            let clampedValue = min(
+                max(widgetTextScale, DefaultValues.widgetTextScaleMin),
+                DefaultValues.widgetTextScaleMax
+            )
+            if widgetTextScale != clampedValue {
+                widgetTextScale = clampedValue
+                return
+            }
+            guard clampedValue != oldValue else { return }
+            defaults.set(Double(clampedValue), forKey: Keys.widgetTextScale)
         }
     }
 
@@ -4590,6 +4656,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let separateHandoffDock = "docky.separateHandoffDock"
         static let autohidesWindow = "docky.autohidesWindow"
         static let showsAppBadges = "docky.showsAppBadges"
+        static let dimsIdleAppIcons = "docky.dimsIdleAppIcons"
+        static let allowsWidgetLinkInstalls = "docky.allowsWidgetLinkInstalls"
         static let folderBadgeMode = "docky.folderBadgeMode"
         static let folderBadgePreviewStyle = "docky.folderBadgePreviewStyle"
         static let opensAtLogin = "docky.opensAtLogin"
@@ -4650,6 +4718,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let showsGroupedOpenedAppsBackdrop = "docky.showsGroupedOpenedAppsBackdrop"
         static let appFolderCreationHoverDelay =
             "docky.appFolderCreationHoverDelay"
+        static let showsAppFolderLabels = "docky.showsAppFolderLabels"
         static let enablesLaunchpadOverlay = "docky.enablesLaunchpadOverlay"
         static let enablesStartMenuOverlay = "docky.enablesStartMenuOverlay"
         static let opensStartMenuFromFinderTile = "docky.opensStartMenuFromFinderTile"
@@ -4657,6 +4726,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadGridColumnCount = "docky.launchpadGridColumnCount"
         static let launchpadGridRowCount = "docky.launchpadGridRowCount"
         static let launchpadBaseIconSize = "docky.launchpadBaseIconSize"
+        static let appFolderIconSize = "docky.appFolderIconSize"
+        static let widgetTextScale = "docky.widgetTextScale"
         static let launchpadColumnSpacing = "docky.launchpadColumnSpacing"
         static let launchpadBackgroundImagePath = "docky.launchpadBackgroundImagePath"
         static let launchpadBackgroundBlursImage = "docky.launchpadBackgroundBlursImage"
@@ -4709,6 +4780,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let separateHandoffDock = false
         static let autohidesWindow = false
         static let showsAppBadges = true
+        static let dimsIdleAppIcons = false
+        static let allowsWidgetLinkInstalls = false
         static let folderBadgeMode: FolderBadgeMode = .combined
         static let folderBadgePreviewStyle: FolderBadgePreviewStyle = .dot
         static let opensAtLogin = false
@@ -4767,6 +4840,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let showsGroupedOpenedAppsBackdrop = true
         static let appFolderCreationHoverDelay =
             DockAppFolderHoverPolicy.defaultDelay
+        static let showsAppFolderLabels = false
         static let enablesLaunchpadOverlay = true
         static let enablesStartMenuOverlay = true
         static let opensStartMenuFromFinderTile = false
@@ -4776,6 +4850,12 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         static let launchpadBaseIconSize: CGFloat = 128
         static let launchpadBaseIconSizeMin: CGFloat = 48
         static let launchpadBaseIconSizeMax: CGFloat = 192
+        static let appFolderIconSize: CGFloat = 96
+        static let appFolderIconSizeMin: CGFloat = 56
+        static let appFolderIconSizeMax: CGFloat = 128
+        static let widgetTextScale: CGFloat = 1
+        static let widgetTextScaleMin: CGFloat = 0.8
+        static let widgetTextScaleMax: CGFloat = 1.5
         static let launchpadColumnSpacing: CGFloat = 96
         static let launchpadSpacingMin: CGFloat = 0
         static let launchpadSpacingMax: CGFloat = 96
@@ -4885,6 +4965,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         ) as? Bool
         let storedAutohidesWindow = defaults.object(forKey: Keys.autohidesWindow) as? Bool
         let storedShowsAppBadges = defaults.object(forKey: Keys.showsAppBadges) as? Bool
+        let storedDimsIdleAppIcons = defaults.object(forKey: Keys.dimsIdleAppIcons) as? Bool
+        let storedAllowsWidgetLinkInstalls = defaults.object(forKey: Keys.allowsWidgetLinkInstalls) as? Bool
         let storedFolderBadgeMode = defaults.string(forKey: Keys.folderBadgeMode)
         let storedFolderBadgePreviewStyle = defaults.string(forKey: Keys.folderBadgePreviewStyle)
         let storedOpensAtLogin = defaults.object(forKey: Keys.opensAtLogin) as? Bool
@@ -4944,6 +5026,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             defaults.object(
                 forKey: Keys.appFolderCreationHoverDelay
             ) as? Double
+        let storedShowsAppFolderLabels = defaults.object(forKey: Keys.showsAppFolderLabels) as? Bool
         let storedEnablesLaunchpadOverlay = defaults.object(forKey: Keys.enablesLaunchpadOverlay) as? Bool
         let storedEnablesStartMenuOverlay = defaults.object(forKey: Keys.enablesStartMenuOverlay) as? Bool
         let storedOpensStartMenuFromFinderTile = defaults.object(forKey: Keys.opensStartMenuFromFinderTile) as? Bool
@@ -4951,6 +5034,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         let storedLaunchpadGridColumnCount = defaults.object(forKey: Keys.launchpadGridColumnCount) as? Int
         let storedLaunchpadGridRowCount = defaults.object(forKey: Keys.launchpadGridRowCount) as? Int
         let storedLaunchpadBaseIconSize = defaults.object(forKey: Keys.launchpadBaseIconSize) as? Double
+        let storedAppFolderIconSize = defaults.object(forKey: Keys.appFolderIconSize) as? Double
+        let storedWidgetTextScale = defaults.object(forKey: Keys.widgetTextScale) as? Double
         let storedLaunchpadColumnSpacing = defaults.object(forKey: Keys.launchpadColumnSpacing) as? Double
         let storedLaunchpadBackgroundImagePath = defaults.string(forKey: Keys.launchpadBackgroundImagePath)
         let storedLaunchpadBackgroundBlursImage = defaults.object(forKey: Keys.launchpadBackgroundBlursImage) as? Bool
@@ -5059,6 +5144,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             ?? DefaultValues.separateHandoffDock
         self.autohidesWindow = storedAutohidesWindow ?? DefaultValues.autohidesWindow
         self.showsAppBadges = storedShowsAppBadges ?? DefaultValues.showsAppBadges
+        self.dimsIdleAppIcons = storedDimsIdleAppIcons ?? DefaultValues.dimsIdleAppIcons
+        self.allowsWidgetLinkInstalls = storedAllowsWidgetLinkInstalls ?? DefaultValues.allowsWidgetLinkInstalls
         self.folderBadgeMode = storedFolderBadgeMode
             .flatMap(FolderBadgeMode.init(rawValue:))
             ?? DefaultValues.folderBadgeMode
@@ -5136,6 +5223,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             )
         self.showsGroupedOpenedAppsInDock = storedShowsGroupedOpenedAppsInDock ?? DefaultValues.showsGroupedOpenedAppsInDock
         self.showsGroupedOpenedAppsBackdrop = storedShowsGroupedOpenedAppsBackdrop ?? DefaultValues.showsGroupedOpenedAppsBackdrop
+        self.showsAppFolderLabels = storedShowsAppFolderLabels ?? DefaultValues.showsAppFolderLabels
         self.enablesLaunchpadOverlay = storedEnablesLaunchpadOverlay ?? DefaultValues.enablesLaunchpadOverlay
         self.enablesStartMenuOverlay = storedEnablesStartMenuOverlay ?? DefaultValues.enablesStartMenuOverlay
         self.opensStartMenuFromFinderTile = storedOpensStartMenuFromFinderTile ?? DefaultValues.opensStartMenuFromFinderTile
@@ -5151,6 +5239,20 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
                 DefaultValues.launchpadBaseIconSizeMin
             ),
             DefaultValues.launchpadBaseIconSizeMax
+        )
+        self.appFolderIconSize = min(
+            max(
+                storedAppFolderIconSize.map { CGFloat($0) } ?? DefaultValues.appFolderIconSize,
+                DefaultValues.appFolderIconSizeMin
+            ),
+            DefaultValues.appFolderIconSizeMax
+        )
+        self.widgetTextScale = min(
+            max(
+                storedWidgetTextScale.map { CGFloat($0) } ?? DefaultValues.widgetTextScale,
+                DefaultValues.widgetTextScaleMin
+            ),
+            DefaultValues.widgetTextScaleMax
         )
         self.launchpadColumnSpacing = min(
             max(
@@ -5699,6 +5801,7 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
         // Visibility
         autohidesWindow = DefaultValues.autohidesWindow
         showsAppBadges = DefaultValues.showsAppBadges
+        dimsIdleAppIcons = DefaultValues.dimsIdleAppIcons
         folderBadgeMode = DefaultValues.folderBadgeMode
         folderBadgePreviewStyle = DefaultValues.folderBadgePreviewStyle
         autohideWindowDelay = DefaultValues.autohideWindowDelay
@@ -5721,6 +5824,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
             DefaultValues.appFolderCreationHoverDelay
         showsGroupedOpenedAppsInDock = DefaultValues.showsGroupedOpenedAppsInDock
         showsGroupedOpenedAppsBackdrop = DefaultValues.showsGroupedOpenedAppsBackdrop
+        showsAppFolderLabels = DefaultValues.showsAppFolderLabels
+        appFolderIconSize = DefaultValues.appFolderIconSize
 
         // Widgets
         enablesWidgetHoverPreview =
@@ -5746,6 +5851,8 @@ enum LaunchpadSortMode: String, CaseIterable, Codable, Identifiable {
     /// such as Photo Frame bookmarks, DockSettings-imported values, and
     /// migration/onboarding markers are intentionally preserved.
     func resetToDefaults() {
+        widgetTextScale = DefaultValues.widgetTextScale
+        allowsWidgetLinkInstalls = DefaultValues.allowsWidgetLinkInstalls
         resetAppearanceToDefaults()
         resetBehaviorToDefaults()
 

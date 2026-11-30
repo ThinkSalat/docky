@@ -70,6 +70,9 @@
 		D0C2D0002FB0000000000011 /* SystemDockRecoveryCoordination.swift in Test Sources */ = {isa = PBXBuildFile; fileRef = D0C2D0002FB0000000000012 /* SystemDockRecoveryCoordination.swift */; };
 		D0C2E0002FB0000000000010 /* MediaRemoteProcessLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C2E0002FB0000000000012 /* MediaRemoteProcessLifecycleTests.swift */; };
 		D0C2E0002FB0000000000011 /* MediaRemoteProcessLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C2E0002FB0000000000013 /* MediaRemoteProcessLifecycle.swift */; };
+		D427461AC3D2E851D250ED57 /* DockMagnificationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB9305567F69212C5FB25FBC /* DockMagnificationModel.swift */; };
+		D12BC9831D2A6699A0D053C3 /* RunningApplicationSnapshotWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F1101651031F25F33F5901 /* RunningApplicationSnapshotWorker.swift */; };
+		16D0E02EAE11DA3C072BC521 /* DockResponsivenessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E0C1C6362989E97B8734D67 /* DockResponsivenessTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -171,6 +174,9 @@
 		D0C2D0002FB0000000000012 /* SystemDockRecoveryCoordination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SystemDockRecoveryCoordination.swift; path = Docky/Models/SystemDockRecoveryCoordination.swift; sourceTree = SOURCE_ROOT; };
 		D0C2E0002FB0000000000012 /* MediaRemoteProcessLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteProcessLifecycleTests.swift; sourceTree = "<group>"; };
 		D0C2E0002FB0000000000013 /* MediaRemoteProcessLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaRemoteProcessLifecycle.swift; path = Docky/Models/MediaRemoteProcessLifecycle.swift; sourceTree = SOURCE_ROOT; };
+		FB9305567F69212C5FB25FBC /* DockMagnificationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DockMagnificationModel.swift; path = Docky/Models/DockMagnificationModel.swift; sourceTree = SOURCE_ROOT; };
+		54F1101651031F25F33F5901 /* RunningApplicationSnapshotWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RunningApplicationSnapshotWorker.swift; path = Docky/Services/RunningApplicationSnapshotWorker.swift; sourceTree = SOURCE_ROOT; };
+		0E0C1C6362989E97B8734D67 /* DockResponsivenessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DockResponsivenessTests.swift; path = DockyTests/DockResponsivenessTests.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -246,6 +252,9 @@
 		D0C2A0082FB0000000000008 /* DockyTests */ = {
 			isa = PBXGroup;
 			children = (
+				0E0C1C6362989E97B8734D67 /* DockResponsivenessTests.swift */,
+				54F1101651031F25F33F5901 /* RunningApplicationSnapshotWorker.swift */,
+				FB9305567F69212C5FB25FBC /* DockMagnificationModel.swift */,
 				D0C2A0042FB0000000000004 /* ProfileTriggerTests.swift */,
 				D0C2A0052FB0000000000005 /* ProfileTrigger.swift */,
 				D0C2A0122FB0000000000012 /* ExternalWidgetRuntimePolicyTests.swift */,
@@ -489,6 +498,9 @@
 			files = (
 				D0C2A0022FB0000000000002 /* ProfileTrigger.swift in Sources */,
 				D0C2A0012FB0000000000001 /* ProfileTriggerTests.swift in Sources */,
+				16D0E02EAE11DA3C072BC521 /* DockResponsivenessTests.swift in Sources */,
+				D12BC9831D2A6699A0D053C3 /* RunningApplicationSnapshotWorker.swift in Sources */,
+				D427461AC3D2E851D250ED57 /* DockMagnificationModel.swift in Sources */,
 				D0C2A0112FB0000000000011 /* ExternalWidgetRuntimePolicy.swift in Sources */,
 				D0C2A0102FB0000000000010 /* ExternalWidgetRuntimePolicyTests.swift in Sources */,
 				D0C2A0212FB0000000000021 /* AtomicJSONFileStore.swift in Sources */,
@@ -725,7 +737,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.8;
 				PRODUCT_BUNDLE_IDENTIFIER = gt.quintero.Docky;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -791,7 +803,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.8;
 				PRODUCT_BUNDLE_IDENTIFIER = gt.quintero.Docky;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -827,7 +839,7 @@
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.8;
 				PRODUCT_BUNDLE_IDENTIFIER = gt.quintero.Docky.DockWatchdog;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -856,7 +868,7 @@
 				INFOPLIST_KEY_LSBackgroundOnly = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.8;
 				PRODUCT_BUNDLE_IDENTIFIER = gt.quintero.Docky.DockWatchdog;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

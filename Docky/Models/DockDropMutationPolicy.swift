@@ -14,6 +14,17 @@ nonisolated enum DockAppFolderHoverPolicy {
     static let defaultDelay: TimeInterval = 0.2
     static let maximumDelay: TimeInterval = 2
 
+    /// A running app is normally being dragged to pin it. Crossing another
+    /// app must not replace that insertion with a new-folder preview. Picking
+    /// up additional apps is explicit grouping intent; existing folders are
+    /// handled separately and remain valid destinations.
+    static func allowsCreatingFolder(
+        sourceIsPersisted: Bool,
+        hasCollectedAdditionalApps: Bool
+    ) -> Bool {
+        sourceIsPersisted || hasCollectedAdditionalApps
+    }
+
     static func normalizedDelay(
         _ delay: TimeInterval
     ) -> TimeInterval {

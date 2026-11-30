@@ -23,10 +23,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var debugSnapshotTextView: NSTextView?
     private var debugSnapshotCancellables = Set<AnyCancellable>()
     private var isAwaitingMediaRemoteShutdown = false
+    /// Keeps Docky out of App Nap for its whole lifetime. The dock is always
+    /// on screen but rarely the active app, so macOS would otherwise throttle
+    /// its timers and run loop and make hover, magnification and autohide lag.
+    private var appNapActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         DiagnosticsTrace.shared.start()
         DiagnosticsTrace.shared.record(.widgets, "runtimeDisabled")
+        // Not plain `.userInitiated`: that also disables idle system sleep,
+        // which would keep the Mac awake for as long as Docky runs.
+        appNapActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Docky is the dock and must respond immediately"
+        )
+
 
         window?.orderOut(nil)
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -267,6 +278,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ProfileService.shared.flushPersistence()
         if SystemDockVisibilityService.shared.hasSnapshot {
             _ = SystemDockVisibilityService.shared.restore()
+        }
+        if let appNapActivity {
+            ProcessInfo.processInfo.endActivity(appNapActivity)
+            self.appNapActivity = nil
         }
         DiagnosticsTrace.shared.flush()
     }

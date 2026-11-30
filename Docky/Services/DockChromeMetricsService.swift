@@ -27,21 +27,28 @@ final class DockChromeMetricsService: ObservableObject {
     @Published private(set) var axisGrowth =
         DockChromeAxisGrowth()
 
+    /// How far the chrome's center moves along the axis so it keeps
+    /// covering a tile stack that is shifted to pin the icon under the
+    /// cursor. Zero for a centered stack, which grows evenly both ways.
+    @Published private(set) var alongAxisOffset: CGFloat = 0
+
     private init() {}
 
     func setAxisGrowth(
         primary: CGFloat,
-        handoff: CGFloat
+        handoff: CGFloat,
+        offset: CGFloat = 0
     ) {
         let next = DockChromeAxisGrowth(
             primary: primary,
             handoff: handoff
         )
-        guard abs(axisGrowth.primary - next.primary) > 0.0001
-            || abs(axisGrowth.handoff - next.handoff)
-                > 0.0001 else {
-            return
+        if abs(axisGrowth.primary - next.primary) > 0.0001
+            || abs(axisGrowth.handoff - next.handoff) > 0.0001 {
+            axisGrowth = next
         }
-        axisGrowth = next
+        if abs(alongAxisOffset - offset) > 0.0001 {
+            alongAxisOffset = offset
+        }
     }
 }
