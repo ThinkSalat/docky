@@ -22,6 +22,19 @@ final class DockDragProfileIntegritySourceContractTests:
         XCTAssertFalse(source.contains("activeReorderContinuationGesture"))
     }
 
+    func testRunningAppConversionFeedsTheActualPinnedPreview() throws {
+        let store = try sourceFile("Docky/Services/TileStore.swift")
+        let converter = try sourceSection(
+            in: store, startingWith: "    func makePinnedItem(from tile:",
+            endingWith: "    func makeTrailingItem("
+        )
+        XCTAssertTrue(converter.contains("DockRunningAppPinPolicy.bundleIdentifier("))
+        XCTAssertTrue(converter.contains("return .app(bundleIdentifier: bundleIdentifier)"))
+        let presentation = try sourceFile("Docky/Services/DockPresentationService.swift")
+        XCTAssertTrue(presentation.contains("draggedTile.flatMap(store.makePinnedItem(from:)) != nil"))
+        XCTAssertTrue(presentation.contains("DockDropMutationPolicy.insertingPinnedPreview("))
+    }
+
     func testExternalDropCarriesSessionCredentialsIntoCASMutations()
         throws
     {

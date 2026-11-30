@@ -70,6 +70,22 @@ nonisolated enum DockAppFolderTargetGeometryPolicy {
 /// instead treats the positions occupied by the requested IDs as mutable
 /// slots and leaves every other position untouched.
 nonisolated enum DockDropMutationPolicy {
+    /// The same preview transformation is used for saved tiles and a running
+    /// app being promoted. Its original identity remains stable until commit.
+    static func insertingPinnedPreview<Item>(
+        into pinnedItems: [Item],
+        draggedItem: Item,
+        destinationIndex: Int,
+        canBecomePinned: Bool,
+        id: (Item) -> String
+    ) -> [Item] {
+        guard canBecomePinned else { return pinnedItems }
+        let sourceID = id(draggedItem)
+        var preview = pinnedItems.filter { id($0) != sourceID }
+        preview.insert(draggedItem, at: min(max(destinationIndex, 0), preview.count))
+        return preview
+    }
+
     /// Applies an already-computed visible order to an authoritative item list.
     ///
     /// - Returns: The reordered authoritative list, or `nil` when IDs are
@@ -490,5 +506,16 @@ nonisolated struct DockDragPointerAnchor: Equatable {
             width: screenLocation.x - startScreenLocation.x,
             height: startScreenLocation.y - screenLocation.y
         )
+    }
+}
+
+/// Only ordinary running app tiles can acquire saved pin membership. Derived
+/// folder children, Handoff suggestions and fixtures retain their own owners.
+nonisolated enum DockRunningAppPinPolicy {
+    static func bundleIdentifier(tileID: String, bundleIdentifier: String) -> String? {
+        guard !bundleIdentifier.isEmpty,
+              bundleIdentifier != "com.apple.finder",
+              tileID == "running:\(bundleIdentifier)" else { return nil }
+        return bundleIdentifier
     }
 }

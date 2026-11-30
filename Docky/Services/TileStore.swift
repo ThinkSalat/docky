@@ -1944,7 +1944,13 @@ final class TileStore: ObservableObject {
                 return nil
             }
         case .none:
-            return nil
+            guard case .app(let app) = tile.content,
+                  let bundleIdentifier = DockRunningAppPinPolicy.bundleIdentifier(
+                    tileID: tile.id, bundleIdentifier: app.bundleIdentifier
+                  ) else { return nil }
+            // A running app has no saved item yet, but its insertion preview
+            // must occupy the same slot that pinApp will commit on release.
+            return .app(bundleIdentifier: bundleIdentifier)
         }
     }
 

@@ -1199,14 +1199,33 @@ struct TileContainerView: View {
               draggedTileID == tile.id,
               let anchor = draggedPointerAnchor else { return }
         nativeDragUpdateCount += 1
+        let location = CGPoint(
+            x: layout.tileCanvasFrame.minX + locationInCanvas.x,
+            y: layout.tileCanvasFrame.minY + locationInCanvas.y
+        )
         updateDrag(
             for: tile, translation: anchor.translation(at: screenLocation),
-            location: CGPoint(
-                x: layout.tileCanvasFrame.minX + locationInCanvas.x,
-                y: layout.tileCanvasFrame.minY + locationInCanvas.y
-            ),
-            screenLocation: screenLocation
+            location: location, screenLocation: screenLocation
         )
+        // Bounded samples expose the coordinate and insertion decision that
+        // failed, rather than inferring UI behavior from mouse-up alone.
+        if nativeDragUpdateCount == 1 || nativeDragUpdateCount.isMultiple(of: 15) {
+            DiagnosticsTrace.shared.record(.input, "tileReorderPointerSample", fields: [
+                "updateCount": nativeDragUpdateCount,
+                "pointerX": location.x, "pointerY": location.y,
+                "canvasFrame": NSStringFromRect(layout.tileCanvasFrame),
+                "tileFrameCount": tileFrames.count,
+                "pinnedLowerBound": pinnedDropRegionLowerBound ?? -1,
+                "pinnedUpperBound": tileFrames[pinnedTrailingBoundaryTileID].map {
+                    projected(point: $0.origin)
+                } ?? -1,
+                "insidePinned": isPointInPinnedDropRegion(projected(point: location)),
+                "insideRunning": isPointInRunningAppDropRegion(projected(point: location)),
+                "pinnedDestination": draggedPinnedTileDestinationIndex ?? -1,
+                "trailingDestination": draggedTrailingTileDestinationIndex ?? -1,
+                "revisionMatches": draggedProfileRevision == profileService.stateRevision,
+            ])
+        }
     }
 
     private func updateDrag(

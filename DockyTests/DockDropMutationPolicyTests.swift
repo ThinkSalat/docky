@@ -42,6 +42,51 @@ final class DockDropMutationPolicyTests: XCTestCase {
                        CGSize(width: -50, height: -50))
     }
 
+    func testRunningAppInsertionPreviewShufflesNeighborsBeforeCommit() {
+        let app = Item(id: "running:com.example.app", payload: "app")
+        let pinned = [Item(id: "a", payload: "A"), Item(id: "b", payload: "B")]
+        let canPin = DockRunningAppPinPolicy.bundleIdentifier(
+            tileID: app.id, bundleIdentifier: "com.example.app"
+        ) != nil
+        for (index, expected) in [(0, [app.id, "a", "b"]),
+                                  (1, ["a", app.id, "b"]),
+                                  (2, ["a", "b", app.id])] {
+            let preview = DockDropMutationPolicy.insertingPinnedPreview(
+                into: pinned, draggedItem: app, destinationIndex: index,
+                canBecomePinned: canPin, id: { $0.id }
+            )
+            XCTAssertEqual(preview.map(\.id), expected)
+            XCTAssertEqual(preview.count, pinned.count + 1)
+            XCTAssertEqual(Set(preview.map(\.id)).count, preview.count)
+        }
+    }
+
+    func testPinnedPreviewMovesExistingSourceWithoutDuplicatingIt() {
+        let source = Item(id: "a", payload: "A")
+        let preview = DockDropMutationPolicy.insertingPinnedPreview(
+            into: [source, Item(id: "b", payload: "B")],
+            draggedItem: source, destinationIndex: 1,
+            canBecomePinned: true, id: { $0.id }
+        )
+        XCTAssertEqual(preview.map(\.id), ["b", "a"])
+    }
+
+    func testDerivedAppTilesCannotBecomeStandalonePinPreviews() {
+        for tileID in ["handoff:system-dock", "folder-running:folder:com.example.app"] {
+            let canPin = DockRunningAppPinPolicy.bundleIdentifier(
+                tileID: tileID, bundleIdentifier: "com.example.app"
+            ) != nil
+            let pinned = [Item(id: "a", payload: "A")]
+            XCTAssertEqual(DockDropMutationPolicy.insertingPinnedPreview(
+                into: pinned, draggedItem: Item(id: tileID, payload: "derived"),
+                destinationIndex: 0, canBecomePinned: canPin, id: { $0.id }
+            ), pinned)
+        }
+        XCTAssertNil(DockRunningAppPinPolicy.bundleIdentifier(
+            tileID: "running:com.apple.finder", bundleIdentifier: "com.apple.finder"
+        ))
+    }
+
     func testAppFolderHoverDefaultsToTwoHundredMilliseconds() {
         XCTAssertEqual(
             DockAppFolderHoverPolicy.defaultDelay,

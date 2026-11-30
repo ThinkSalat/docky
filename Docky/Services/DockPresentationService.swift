@@ -380,10 +380,15 @@ private enum DockPresentationComposer {
                 max(activePinnedDestinationIndex, 0),
                 pinnedBaseTiles.count
             )
-            if let draggedTile,
-               pinnedTileIDs.contains(draggedTile.id)
-                    || draggedTileCanBecomePinned {
-                pinnedBaseTiles.insert(draggedTile, at: index)
+            if let draggedTile {
+                pinnedBaseTiles = DockDropMutationPolicy.insertingPinnedPreview(
+                    into: pinnedBaseTiles,
+                    draggedItem: draggedTile,
+                    destinationIndex: index,
+                    canBecomePinned: pinnedTileIDs.contains(draggedTile.id)
+                        || draggedTileCanBecomePinned,
+                    id: { $0.id }
+                )
             } else if let palettePreview {
                 pinnedBaseTiles.insert(palettePreview, at: index)
             } else if case let .app(_, appTile) = externalDragKind {
