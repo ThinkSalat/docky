@@ -4,23 +4,22 @@ import XCTest
 final class DockDragProfileIntegritySourceContractTests:
     XCTestCase
 {
-    func testCanvasContinuesDragWhenSourceMovesBetweenSections() throws {
+    func testNativePointerOwnsDragAfterInitialPickup() throws {
         let source = try sourceFile("Docky/Views/Tiles/TileContainerView.swift")
-        let canvas = try sourceSection(
-            in: source,
-            startingWith: "    private func tileCanvas(",
-            endingWith: "    @ViewBuilder\n    private func contentStack("
+        let pickup = try sourceSection(
+            in: source, startingWith: "    private func reorderGesture(",
+            endingWith: "    private func continueDragFromNativePointer("
         )
-        XCTAssertTrue(canvas.contains(".simultaneousGesture(activeReorderContinuationGesture)"))
+        XCTAssertTrue(pickup.contains("guard draggedTileID == nil"))
+        XCTAssertFalse(pickup.contains(".onEnded"))
         let continuation = try sourceSection(
-            in: source,
-            startingWith: "    private var activeReorderContinuationGesture:",
+            in: source, startingWith: "    private func continueDragFromNativePointer(",
             endingWith: "    private func updateDrag("
         )
         XCTAssertTrue(continuation.contains("let tile = draggedSourceTile"))
         XCTAssertTrue(continuation.contains("draggedTileID == tile.id"))
-        XCTAssertTrue(continuation.contains("updateDrag(for: tile, value: value)"))
-        XCTAssertTrue(continuation.contains("endDrag(for: tile, value: value)"))
+        XCTAssertTrue(continuation.contains("anchor.translation(at: screenLocation)"))
+        XCTAssertFalse(source.contains("activeReorderContinuationGesture"))
     }
 
     func testExternalDropCarriesSessionCredentialsIntoCASMutations()
@@ -471,7 +470,7 @@ final class DockDragProfileIntegritySourceContractTests:
         )
         XCTAssertTrue(
             recovery.contains(
-                "completionSource: \"mouseUpFallback\""
+                "completionSource: \"nativeMouseUp\""
             )
         )
 
@@ -484,12 +483,12 @@ final class DockDragProfileIntegritySourceContractTests:
         )
         XCTAssertTrue(
             monitor.contains(
-                "matching: [.keyDown, .leftMouseUp]"
+                "matching: [.keyDown, .leftMouseDragged, .leftMouseUp]"
             )
         )
         XCTAssertTrue(
             monitor.contains(
-                "self.leftMouseUpHandler(event)"
+                "self.leftMouseUpHandler(event, localLocation, screenLocation)"
             )
         )
     }
@@ -521,9 +520,9 @@ final class DockDragProfileIntegritySourceContractTests:
         let dragUpdate = try sourceSection(
             in: tileContainer,
             startingWith:
-                "    private func updateDrag(for tile:",
+                "    private func updateDrag(",
             endingWith:
-                "    private func endDrag(for tile:"
+                "    private func recoverDragAfterObservedMouseUp("
         )
         XCTAssertTrue(
             dragUpdate.contains(
@@ -556,6 +555,9 @@ final class DockDragProfileIntegritySourceContractTests:
                 "draggedAppFolderHoverCandidateTileID"
             )
         )
+        XCTAssertTrue(activation.contains("dragInteractionToken == interactionToken"))
+        XCTAssertTrue(activation.contains("folderHoverScreenAnchor == screenAnchor"))
+        XCTAssertTrue(activation.contains("pointerIsSettled("))
         XCTAssertTrue(
             activation.contains(
                 "profileService.stateRevision"

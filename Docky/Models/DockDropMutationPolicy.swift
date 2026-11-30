@@ -14,15 +14,10 @@ nonisolated enum DockAppFolderHoverPolicy {
     static let defaultDelay: TimeInterval = 0.2
     static let maximumDelay: TimeInterval = 2
 
-    /// A running app is normally being dragged to pin it. Crossing another
-    /// app must not replace that insertion with a new-folder preview. Picking
-    /// up additional apps is explicit grouping intent; existing folders are
-    /// handled separately and remain valid destinations.
-    static func allowsCreatingFolder(
-        sourceIsPersisted: Bool,
-        hasCollectedAdditionalApps: Bool
-    ) -> Bool {
-        sourceIsPersisted || hasCollectedAdditionalApps
+    /// Folder intent requires a pause in screen space. Preview/window layout
+    /// changes must neither count as pointer motion nor leave a stale dwell.
+    static func pointerIsSettled(from anchor: CGPoint, at location: CGPoint) -> Bool {
+        hypot(location.x - anchor.x, location.y - anchor.y) <= 4
     }
 
     static func normalizedDelay(
@@ -474,5 +469,26 @@ nonisolated enum DockAppGroupLayoutPolicy {
     ) -> Bool {
         !bundleIdentifier.isEmpty
             && bundleIdentifier != finderBundleIdentifier
+    }
+}
+
+/// The pickup origin stays in screen space even while the source moves to a
+/// different section and the dock resizes. SwiftUI translations are y-down;
+/// AppKit screen coordinates are y-up.
+nonisolated struct DockDragPointerAnchor: Equatable {
+    let startScreenLocation: CGPoint
+
+    init(screenLocation: CGPoint, translation: CGSize) {
+        startScreenLocation = CGPoint(
+            x: screenLocation.x - translation.width,
+            y: screenLocation.y + translation.height
+        )
+    }
+
+    func translation(at screenLocation: CGPoint) -> CGSize {
+        CGSize(
+            width: screenLocation.x - startScreenLocation.x,
+            height: startScreenLocation.y - screenLocation.y
+        )
     }
 }

@@ -38,10 +38,14 @@ struct TileContainerView: View {
     @State private var draggedProfileRevision: UInt64?
     @State private var draggedSpaceGeneration: UInt64?
     @State private var draggedSourceTile: Tile?
-    @State private var draggedTileOffset: CGFloat = 0
+    @State private var draggedTileGrabOffset: CGPoint = .zero
     @State private var draggedTileInitialFrame: CGRect?
     @State private var draggedTileLastTranslation: CGSize = .zero
     @State private var draggedTileLastLocation: CGPoint?
+    @State private var draggedPointerAnchor: DockDragPointerAnchor?
+    @State private var dragInteractionToken: UUID?
+    @State private var nativeDragUpdateCount = 0
+    @State private var folderHoverScreenAnchor: CGPoint?
     @State private var draggedAppFolderTargetTileID: String?
     @State private var draggedAppFolderTargetAcquisitionFrame:
         CGRect?
@@ -169,11 +173,10 @@ struct TileContainerView: View {
         .background(
             TileDragInputMonitor(
                 keyDownHandler: handleDragKeyDown,
-                leftMouseUpHandler:
-                    recoverDragAfterObservedMouseUp
+                leftMouseDraggedHandler: continueDragFromNativePointer,
+                leftMouseUpHandler: recoverDragAfterObservedMouseUp
             )
         )
-        .simultaneousGesture(activeReorderContinuationGesture)
     }
 
     @ViewBuilder
@@ -429,7 +432,6 @@ struct TileContainerView: View {
                     .frame(width: size.width, height: size.height)
             }
                 .position(draggedTilePosition)
-                .offset(axisSize(value: draggedTileOffset))
                 .zIndex(10)
                 .allowsHitTesting(false)
         }
@@ -558,7 +560,15 @@ struct TileContainerView: View {
             return .zero
         }
 
-        return CGPoint(x: frame.midX, y: frame.midY)
+        let pointer = draggedTileLastLocation ?? CGPoint(x: frame.midX, y: frame.midY)
+        let origin = layout.tileCanvasFrame.origin
+        // Native samples use the current host coordinates, so the floating
+        // icon stays under the pointer when insertion resizes the window.
+        return position.isVertical
+            ? CGPoint(x: frame.midX - origin.x,
+                      y: pointer.y + draggedTileGrabOffset.y - origin.y)
+            : CGPoint(x: pointer.x + draggedTileGrabOffset.x - origin.x,
+                      y: frame.midY - origin.y)
     }
 
     private var tileTransition: AnyTransition {
@@ -1166,43 +1176,49 @@ struct TileContainerView: View {
     }
 
     private func reorderGesture(for tile: Tile) -> some Gesture {
-        // Non-zero minimum so a pure click (no motion) never claims the
-        // gesture. On Sequoia, minimumDistance: 0 caused mouse-down to
-        // immediately start a drag, eating right-click and tap events.
+        // SwiftUI only recognizes the initial pickup. AppKit owns every
+        // subsequent movement and release, independent of source view life.
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
-                updateDrag(for: tile, value: value)
-            }
-            .onEnded { value in
-                endDrag(for: tile, value: value)
+                guard draggedTileID == nil, isTileDraggable(tile) else { return }
+                let screenLocation = NSEvent.mouseLocation
+                draggedPointerAnchor = DockDragPointerAnchor(
+                    screenLocation: screenLocation, translation: value.translation
+                )
+                updateDrag(
+                    for: tile, translation: value.translation,
+                    location: value.location, screenLocation: screenLocation
+                )
             }
     }
 
-    /// A running tile moves between section ForEach containers as soon as
-    /// the pin preview appears. Its source gesture can disappear with that
-    /// view. This stable canvas gesture only continues an already-started
-    /// drag, keeping movement and release independent of the source view.
-    private var activeReorderContinuationGesture: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .onChanged { value in
-                guard let tile = draggedSourceTile,
-                      draggedTileID == tile.id,
-                      draggedTileLastLocation != value.location else { return }
-                updateDrag(for: tile, value: value)
-            }
-            .onEnded { value in
-                guard let tile = draggedSourceTile,
-                      draggedTileID == tile.id else { return }
-                endDrag(for: tile, value: value)
-            }
+    private func continueDragFromNativePointer(
+        _ event: NSEvent, _ locationInCanvas: CGPoint, _ screenLocation: CGPoint
+    ) {
+        guard let tile = draggedSourceTile,
+              draggedTileID == tile.id,
+              let anchor = draggedPointerAnchor else { return }
+        nativeDragUpdateCount += 1
+        updateDrag(
+            for: tile, translation: anchor.translation(at: screenLocation),
+            location: CGPoint(
+                x: layout.tileCanvasFrame.minX + locationInCanvas.x,
+                y: layout.tileCanvasFrame.minY + locationInCanvas.y
+            ),
+            screenLocation: screenLocation
+        )
     }
 
-    private func updateDrag(for tile: Tile, value: DragGesture.Value) {
+    private func updateDrag(
+        for tile: Tile, translation: CGSize, location: CGPoint, screenLocation: CGPoint
+    ) {
         guard isTileDraggable(tile) else {
             return
         }
 
         if draggedTileID == nil {
+            dragInteractionToken = UUID()
+            nativeDragUpdateCount = 0
             let pinnedDestinationIndex =
                 isPinnedReorderable(tileID: tile.id)
                     ? pinnedTileIDs.firstIndex(of: tile.id)
@@ -1223,8 +1239,14 @@ struct TileContainerView: View {
                 spaceInteractionEpoch.generation
             draggedSourceTile = tile
             draggedTileInitialFrame = tileFrames[tile.id]
-            draggedTileLastTranslation = value.translation
-            draggedTileLastLocation = value.location
+            if let frame = draggedTileInitialFrame {
+                draggedTileGrabOffset = CGPoint(
+                    x: frame.midX - (location.x - translation.width),
+                    y: frame.midY - (location.y - translation.height)
+                )
+            }
+            draggedTileLastTranslation = translation
+            draggedTileLastLocation = location
             draggedAppFolderTargetAcquisitionFrame = nil
             // Drag wins over hover/widget previews — they'd block the cursor
             // and confuse the reorder animation otherwise.
@@ -1257,22 +1279,22 @@ struct TileContainerView: View {
             return
         }
 
-        draggedTileOffset = projected(size: value.translation)
-        draggedTileLastTranslation = value.translation
-        draggedTileLastLocation = value.location
-        draggedPickupCandidateTileID = dragPickupCandidateTileID(at: value.location)
+        draggedTileLastTranslation = translation
+        draggedTileLastLocation = location
+        draggedPickupCandidateTileID = dragPickupCandidateTileID(at: location)
 
         let appFolderHoverCandidateTileID =
             draggedBundleIdentifier == nil
             ? nil
             : appFolderDropTargetTileID(
-                at: value.location,
+                at: location,
                 selectedTileIDs: draggedSelectionTileIDs,
                 selectedBundleIdentifiers: draggedSelectionBundleIdentifiers
             )
         updateAppFolderHoverCandidate(
             appFolderHoverCandidateTileID,
-            sourceTile: tile
+            sourceTile: tile,
+            screenLocation: screenLocation
         )
 
         if let groupTargetTileID =
@@ -1288,7 +1310,7 @@ struct TileContainerView: View {
             return
         }
 
-        if let trashTargetTileID = trashDropTargetTileID(at: value.location, sourceTileID: tile.id) {
+        if let trashTargetTileID = trashDropTargetTileID(at: location, sourceTileID: tile.id) {
             if draggedTrashTargetTileID != trashTargetTileID {
                 Self.logger.debug(
                     "Drag trash target tile=\(tileLogDescription(tile), privacy: .public) targetTileID=\(trashTargetTileID, privacy: .public)"
@@ -1316,14 +1338,14 @@ struct TileContainerView: View {
 
         draggedTrashTargetTileID = nil
         let projectedLocation =
-            projected(point: value.location)
+            projected(point: location)
         if !isPinnedReorderable(tileID: tile.id),
            draggedBundleIdentifier != nil,
            isPointInRunningAppDropRegion(
                projectedLocation
            ) {
             if let sourceFrame = tileFrames[tile.id],
-               sourceFrame.contains(value.location) {
+               sourceFrame.contains(location) {
                 presentation.setInternalDragDestinations(
                     pinned: nil,
                     trailing: nil
@@ -1367,61 +1389,35 @@ struct TileContainerView: View {
         )
     }
 
-    private func endDrag(for tile: Tile, value: DragGesture.Value) {
-        // Both the source and the stable canvas can observe this release.
-        // Only the still-active source may resolve the interaction once.
-        guard draggedTileID == tile.id else { return }
-        resolveDragCompletion(
-            for: tile,
-            translation: value.translation,
-            completionSource: "gesture",
-            mouseUpEventNumber: nil,
-            finalUpdate: {
-                updateDrag(for: tile, value: value)
-            }
-        )
-    }
-
     private func recoverDragAfterObservedMouseUp(
-        _ event: NSEvent
+        _ event: NSEvent, _ locationInCanvas: CGPoint, _ screenLocation: CGPoint
     ) {
-        guard let sourceTileID = draggedTileID else {
-            return
-        }
+        guard let sourceTileID = draggedTileID,
+              let token = dragInteractionToken,
+              let anchor = draggedPointerAnchor else { return }
         let eventNumber = event.eventNumber
-
-        // A local event monitor runs before SwiftUI finishes dispatching the
-        // mouse-up. Give DragGesture.onEnded the first chance to commit, then
-        // recover only if the source view was removed during preview layout
-        // changes and the drag is still latched.
+        let translation = anchor.translation(at: screenLocation)
+        let location = CGPoint(
+            x: layout.tileCanvasFrame.minX + locationInCanvas.x,
+            y: layout.tileCanvasFrame.minY + locationInCanvas.y
+        )
+        // Finish after event dispatch, with the actual release position.
+        // A token prevents a delayed release from finishing a later drag.
         DispatchQueue.main.async {
             guard self.draggedTileID == sourceTileID,
+                  self.dragInteractionToken == token,
                   let tile = self.draggedSourceTile,
-                  tile.id == sourceTileID else {
-                return
-            }
-            let diagnostics = DiagnosticsTrace.shared
-            diagnostics.record(
-                .input,
-                "tileReorderDragRecovered",
-                fields: [
-                    "reason":
-                        "sourceViewLifecycleEndedBeforeMouseUp",
-                    "tileToken":
-                        diagnostics.token(sourceTileID),
-                    "mouseUpEventNumber": eventNumber,
-                ]
-            )
-            Self.logger.error(
-                "Recovering drag after source view ended before mouse-up tile=\(self.tileLogDescription(tile), privacy: .public) eventNumber=\(eventNumber, privacy: .public)"
-            )
+                  tile.id == sourceTileID else { return }
             self.resolveDragCompletion(
-                for: tile,
-                translation:
-                    self.draggedTileLastTranslation,
-                completionSource: "mouseUpFallback",
+                for: tile, translation: translation,
+                completionSource: "nativeMouseUp",
                 mouseUpEventNumber: eventNumber,
-                finalUpdate: nil
+                finalUpdate: {
+                    self.updateDrag(
+                        for: tile, translation: translation,
+                        location: location, screenLocation: screenLocation
+                    )
+                }
             )
         }
     }
@@ -1450,6 +1446,7 @@ struct TileContainerView: View {
             "translationY": translation.height,
             "translationMagnitude": translationMagnitude,
             "completionSource": completionSource,
+            "nativeUpdateCount": nativeDragUpdateCount,
             "mouseUpEventNumber": mouseUpEventNumber ?? -1,
         ])
 
@@ -1774,7 +1771,7 @@ struct TileContainerView: View {
         // DragGesture callback cannot start a second drag in the new profile.
         // Clearing the revision makes every remaining update/end fail closed.
         draggedProfileRevision = nil
-        draggedTileOffset = 0
+        draggedTileGrabOffset = .zero
         draggedPickupCandidateTileID = nil
         clearDragPreviewDestinations()
     }
@@ -1793,7 +1790,7 @@ struct TileContainerView: View {
             "Invalidating drag after Space change tileID=\(self.draggedTileID ?? "nil", privacy: .public) sourceGeneration=\(self.draggedSpaceGeneration ?? 0, privacy: .public) activeGeneration=\(self.spaceInteractionEpoch.generation, privacy: .public)"
         )
         draggedProfileRevision = nil
-        draggedTileOffset = 0
+        draggedTileGrabOffset = .zero
         draggedPickupCandidateTileID = nil
         clearDragPreviewDestinations()
     }
@@ -2155,16 +2152,20 @@ struct TileContainerView: View {
         draggedProfileRevision = nil
         draggedSpaceGeneration = nil
         draggedSourceTile = nil
-        draggedTileOffset = 0
+        draggedTileGrabOffset = .zero
         draggedTileInitialFrame = nil
         draggedTileLastTranslation = .zero
         draggedTileLastLocation = nil
+        draggedPointerAnchor = nil
+        dragInteractionToken = nil
+        nativeDragUpdateCount = 0
         clearAppFolderDropTarget()
         draggedTrashTargetTileID = nil
         draggedPickupCandidateTileID = nil
     }
 
     private func clearAppFolderDropTarget() {
+        folderHoverScreenAnchor = nil
         draggedAppFolderHoverWorkItem?.cancel()
         draggedAppFolderHoverWorkItem = nil
         draggedAppFolderHoverCandidateTileID = nil
@@ -2176,21 +2177,19 @@ struct TileContainerView: View {
 
     private func updateAppFolderHoverCandidate(
         _ candidateTileID: String?,
-        sourceTile: Tile
+        sourceTile: Tile,
+        screenLocation: CGPoint
     ) {
-        if let targetTileID =
-                draggedAppFolderTargetTileID,
-           targetTileID == candidateTileID {
-            return
-        }
-        if let hoverCandidateTileID =
-                draggedAppFolderHoverCandidateTileID,
-           hoverCandidateTileID == candidateTileID {
+        if let candidateTileID,
+           candidateTileID == (draggedAppFolderTargetTileID ?? draggedAppFolderHoverCandidateTileID),
+           let anchor = folderHoverScreenAnchor,
+           DockAppFolderHoverPolicy.pointerIsSettled(from: anchor, at: screenLocation) {
             return
         }
 
         clearAppFolderDropTarget()
         guard let candidateTileID,
+              let interactionToken = dragInteractionToken,
               let sourceTileID = draggedTileID,
               sourceTileID == sourceTile.id,
               let sourceProfileID = draggedProfileID,
@@ -2202,6 +2201,7 @@ struct TileContainerView: View {
         }
 
         let acquisitionFrame = tileFrames[candidateTileID]
+        folderHoverScreenAnchor = screenLocation
         draggedAppFolderHoverCandidateTileID =
             candidateTileID
         draggedAppFolderHoverCandidateAcquisitionFrame =
@@ -2212,6 +2212,8 @@ struct TileContainerView: View {
         let activate = {
             activateAppFolderDropTargetIfCurrent(
                 candidateTileID,
+                interactionToken: interactionToken,
+                screenAnchor: screenLocation,
                 acquisitionFrame: acquisitionFrame,
                 sourceTileID: sourceTileID,
                 sourceProfileID: sourceProfileID,
@@ -2238,13 +2240,21 @@ struct TileContainerView: View {
 
     private func activateAppFolderDropTargetIfCurrent(
         _ candidateTileID: String,
+        interactionToken: UUID,
+        screenAnchor: CGPoint,
         acquisitionFrame: CGRect?,
         sourceTileID: String,
         sourceProfileID: String,
         sourceProfileRevision: UInt64,
         sourceSpaceGeneration: UInt64
     ) {
-        guard draggedTileID == sourceTileID,
+        guard dragInteractionToken == interactionToken,
+              folderHoverScreenAnchor == screenAnchor,
+              draggedAppFolderHoverCandidateTileID == candidateTileID else { return }
+        guard DockAppFolderHoverPolicy.pointerIsSettled(
+                from: screenAnchor, at: NSEvent.mouseLocation
+              ),
+              draggedTileID == sourceTileID,
               draggedProfileID == sourceProfileID,
               draggedProfileRevision
                 == sourceProfileRevision,
@@ -2411,9 +2421,8 @@ struct TileContainerView: View {
             return retainedTargetTileID
         }
 
-        // Resolve eligible folder targets from the visible layout. A single
-        // unpinned source skips app targets so pinning keeps its insertion
-        // preview even after the folder hover delay has elapsed.
+        // Any eligible source can intentionally group. The dwell requires a
+        // settled screen pointer, so moving through apps keeps shuffling.
         for tile in candidates.reversed() {
             guard let frame = tileFrames[tile.id] else {
                 continue
@@ -2442,15 +2451,7 @@ struct TileContainerView: View {
 
         switch tile.content {
         case .app(let app):
-            let sourceIsPersisted = draggedTileID.map {
-                isPinnedReorderable(tileID: $0)
-                    || isTrailingReorderable(tileID: $0)
-            } ?? false
-            return DockAppFolderHoverPolicy.allowsCreatingFolder(
-                    sourceIsPersisted: sourceIsPersisted,
-                    hasCollectedAdditionalApps: hasCollectedAdditionalAppsDuringDrag
-                )
-                && tile.id
+            return tile.id
                     != DockBadgeService.handoffTileID
                 && !tile.id.hasPrefix(
                     "folder-running:"
@@ -2780,59 +2781,79 @@ private struct TileFramePreferenceKey: PreferenceKey {
 }
 
 private struct TileDragInputMonitor: NSViewRepresentable {
+    typealias PointerHandler = (NSEvent, CGPoint, CGPoint) -> Void
     let keyDownHandler: (NSEvent) -> Bool
-    let leftMouseUpHandler: (NSEvent) -> Void
+    let leftMouseDraggedHandler: PointerHandler
+    let leftMouseUpHandler: PointerHandler
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             keyDownHandler: keyDownHandler,
+            leftMouseDraggedHandler: leftMouseDraggedHandler,
             leftMouseUpHandler: leftMouseUpHandler
         )
     }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = FlippedInputView(frame: .zero)
+        context.coordinator.view = view
         context.coordinator.start()
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.keyDownHandler = keyDownHandler
-        context.coordinator.leftMouseUpHandler =
-            leftMouseUpHandler
+        context.coordinator.leftMouseDraggedHandler = leftMouseDraggedHandler
+        context.coordinator.leftMouseUpHandler = leftMouseUpHandler
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.stop()
     }
 
+    private final class FlippedInputView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     final class Coordinator {
+        weak var view: NSView?
         var keyDownHandler: (NSEvent) -> Bool
-        var leftMouseUpHandler: (NSEvent) -> Void
+        var leftMouseDraggedHandler: PointerHandler
+        var leftMouseUpHandler: PointerHandler
         private var eventMonitor: Any?
 
         init(
             keyDownHandler: @escaping (NSEvent) -> Bool,
-            leftMouseUpHandler:
-                @escaping (NSEvent) -> Void
+            leftMouseDraggedHandler: @escaping PointerHandler,
+            leftMouseUpHandler: @escaping PointerHandler
         ) {
             self.keyDownHandler = keyDownHandler
+            self.leftMouseDraggedHandler = leftMouseDraggedHandler
             self.leftMouseUpHandler = leftMouseUpHandler
         }
 
         func start() {
             guard eventMonitor == nil else { return }
             eventMonitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.keyDown, .leftMouseUp]
+                matching: [.keyDown, .leftMouseDragged, .leftMouseUp]
             ) { [weak self] event in
                 guard let self else { return event }
-                if event.type == .leftMouseUp {
-                    self.leftMouseUpHandler(event)
-                    return event
+                if event.type == .keyDown {
+                    return self.keyDownHandler(event) ? nil : event
                 }
-                return self.keyDownHandler(event)
-                    ? nil
-                    : event
+                guard let view = self.view, let window = view.window,
+                      event.window == nil || event.window === window else { return event }
+                let screenLocation = event.window == nil
+                    ? NSEvent.mouseLocation
+                    : window.convertPoint(toScreen: event.locationInWindow)
+                let pointInWindow = window.convertPoint(fromScreen: screenLocation)
+                let localLocation = view.convert(pointInWindow, from: nil)
+                if event.type == .leftMouseDragged {
+                    self.leftMouseDraggedHandler(event, localLocation, screenLocation)
+                } else {
+                    self.leftMouseUpHandler(event, localLocation, screenLocation)
+                }
+                return event
             }
         }
 
@@ -2842,9 +2863,7 @@ private struct TileDragInputMonitor: NSViewRepresentable {
             self.eventMonitor = nil
         }
 
-        deinit {
-            stop()
-        }
+        deinit { stop() }
     }
 }
 

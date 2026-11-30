@@ -8,28 +8,38 @@ final class DockDropMutationPolicyTests: XCTestCase {
         let payload: String
     }
 
-    func testSingleUnpinnedDragKeepsInsertionInsteadOfCreatingFolder() {
-        XCTAssertFalse(DockAppFolderHoverPolicy.allowsCreatingFolder(
-            sourceIsPersisted: false, hasCollectedAdditionalApps: false
+    func testMovingThroughAnAppRestartsFolderDwell() {
+        let anchor = CGPoint(x: 300, y: 50)
+        XCTAssertTrue(DockAppFolderHoverPolicy.pointerIsSettled(from: anchor, at: anchor))
+        XCTAssertTrue(DockAppFolderHoverPolicy.pointerIsSettled(
+            from: anchor, at: CGPoint(x: 302, y: 51)
         ))
-        // The same drag still has a persistence-capable pin destination.
-        XCTAssertEqual(DockDropAxisRegionPolicy.destination(
-            for: .unpinnedApp, over: .pinned(insertionIndex: 1),
-            canDropIntoPinned: true, canDropIntoTrailing: false,
-            authoritativePinnedCount: 3, authoritativeTrailingCount: 1
-        ), .pinned(index: 1))
-    }
-
-    func testPersistedDragCanStillCreateFolder() {
-        XCTAssertTrue(DockAppFolderHoverPolicy.allowsCreatingFolder(
-            sourceIsPersisted: true, hasCollectedAdditionalApps: false
+        XCTAssertFalse(DockAppFolderHoverPolicy.pointerIsSettled(
+            from: anchor, at: CGPoint(x: 305, y: 50)
         ))
     }
 
-    func testExplicitMultiAppPickupCanGroupUnpinnedApps() {
-        XCTAssertTrue(DockAppFolderHoverPolicy.allowsCreatingFolder(
-            sourceIsPersisted: false, hasCollectedAdditionalApps: true
-        ))
+    func testScreenAnchorContinuesAcrossSectionAndWindowMovement() {
+        // Pickup began at (900, 50); SwiftUI first recognized it 8 points left.
+        let anchor = DockDragPointerAnchor(
+            screenLocation: CGPoint(x: 892, y: 50),
+            translation: CGSize(width: -8, height: 0)
+        )
+        // Reparenting the source and resizing the dock cannot change this origin.
+        XCTAssertEqual(anchor.translation(at: CGPoint(x: 700, y: 65)),
+                       CGSize(width: -200, height: -15))
+        XCTAssertEqual(anchor.translation(at: CGPoint(x: 500, y: 40)),
+                       CGSize(width: -400, height: 10))
+        XCTAssertEqual(anchor.translation(at: CGPoint(x: 900, y: 50)), .zero)
+    }
+
+    func testUpwardPickupKeepsCorrectScreenOrigin() {
+        let anchor = DockDragPointerAnchor(
+            screenLocation: CGPoint(x: 900, y: 58),
+            translation: CGSize(width: 0, height: -8)
+        )
+        XCTAssertEqual(anchor.translation(at: CGPoint(x: 850, y: 100)),
+                       CGSize(width: -50, height: -50))
     }
 
     func testAppFolderHoverDefaultsToTwoHundredMilliseconds() {
